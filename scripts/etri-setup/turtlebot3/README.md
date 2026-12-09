@@ -15,7 +15,7 @@ TurtleBot3를 Discovery Server를 사용하여 Kubernetes Pod에서 실행하는
 - 컨트롤 플레인 IP 및 Discovery Server 연결 설정
 
 **환경 변수:**
-- `CONTROL_PLANE_IP`: 컨트롤 플레인 IP 주소 (기본값: 10.0.0.39)
+- `CONTROL_PLANE_IP`: 컨트롤 플레인 IP 주소 (기본값은 스크립트 안 값, 환경에 맞게 지정)
 - `DISCOVERY_PORT`: Discovery Server 포트 (기본값: 11811)
 - `ROS_DOMAIN_ID`: ROS 2 도메인 ID (기본값: 32)
 - `TURTLEBOT3_MODEL`: TurtleBot3 모델 (기본값: burger)
@@ -28,7 +28,7 @@ TurtleBot3를 Discovery Server를 사용하여 Kubernetes Pod에서 실행하는
 
 또는 환경 변수를 설정하여 실행:
 ```bash
-CONTROL_PLANE_IP=10.0.0.39 DISCOVERY_PORT=11811 ./bringup-turtlebot-discovery.sh
+CONTROL_PLANE_IP=<control-plane-ip> DISCOVERY_PORT=11811 ./bringup-turtlebot-discovery.sh
 ```
 
 **요구사항:**

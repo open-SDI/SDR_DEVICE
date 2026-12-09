@@ -1,217 +1,232 @@
-# 🤖 TurtleBot3 데이터 수집 프로세스 가이드
+# 🤖 TurtleBot3 Data Collection Process Guide
 
-> 오케스트레이션 구성을 안하셨으면 오케스트레이션 구성부터 해주시길 바랍니다!
+> If you have not set up the orchestration yet, please set it up first.
 
-[오케스크레이션 구성] => https://github.com/KopenSDI/SDI-Orchestration
+[Orchestration setup] => https://github.com/open-SDI/SDI-Orchestration
 
-## 📚 목차
-1. [리포지터리 구조](#리포지터리-구조)
-2. [환경 설정 및 버전](#환경-설정-및-버전)
-3. [프로세스 역할](#프로세스-역할)
-4. [프로세스 설치](#프로세스-설치)
-   1. [의존성 설치](#의존성-설치)
-   2. [초기 환경 세팅](#초기-환경-세팅)
-5. [프로세스 실행](#프로세스-실행)
-   1. [데이터 추출 전 준비](#데이터-추출-전-준비)
-   2. [배터리·위치 정보 추출](#배터리위치-정보-추출)
-6. [스크립트 사용 가이드](#7-스크립트-사용-가이드)
-7. [참고 문서](#참고-문서)
+## 📚 Table of Contents
+1. [Repository Structure](#repository-structure)
+2. [Environment and Versions](#environment-and-versions)
+3. [Process Role](#process-role)
+4. [Installation](#installation)
+   1. [Install Dependencies](#install-dependencies)
+   2. [Initial Configuration](#initial-configuration)
+5. [Running the Process](#running-the-process)
+   1. [Before Collecting Data](#before-collecting-data)
+   2. [Collecting Battery and Pose Data](#collecting-battery-and-pose-data)
+6. [Script Guide](#script-guide)
+7. [References](#references)
 
-## 🗂️ 1. 리포지터리 구조
+## 🗂️ 1. Repository Structure <a id="repository-structure"></a>
 
 ```text
-SDR_DEVICE/                      # TurtleBot Raspberry Pi 측 전용 디렉터리
-├── src/                          # 소스 코드
-│   └── exporter.py               # ↳ ROS ✕ metric-collector 브릿지 (Python 3 Node)
-├── scripts/                      # 실행 스크립트들
-│   ├── etri-setup/               # ↳ ETRI 환경 설정 스크립트
-│   │   ├── k3s/                  # ↳ K3s 클러스터 설정 및 관리 스크립트
+SDR_DEVICE/                      # Directory for the TurtleBot Raspberry Pi side
+├── docs/images/                  # Diagrams used in this README
+├── src/                          # Source code
+│   └── exporter.py               # ↳ ROS ✕ metric-collector bridge (Python 3 node)
+├── scripts/                      # Scripts
+│   ├── etri-setup/               # ↳ ETRI environment setup scripts
+│   │   ├── k3s/                  # ↳ K3s cluster setup and management scripts
 │   │   │   ├── 01.sync-time-from-server.sh
 │   │   │   ├── 02.k3s-auto-join.sh
 │   │   │   ├── 03.load-docker-images.sh
 │   │   │   ├── save-docker-images.sh
 │   │   │   ├── remove-k3s.sh
+│   │   │   ├── k3s-agent-uninstall.sh
+│   │   │   ├── k3s-killall.sh
 │   │   │   ├── README.md
 │   │   │   └── CONFIGURATION.md
-│   │   ├── network/              # ↳ 네트워크 외부망 차단/복구 스크립트
+│   │   ├── network/              # ↳ Scripts to block and restore external network access
 │   │   │   ├── 01.block_network_option.sh
+│   │   │   ├── 02.apply_etri_netplan.sh
+│   │   │   ├── 03.apply_keti_netplan.sh
 │   │   │   ├── 04.restore_network_option.sh
+│   │   │   ├── yaml/netplan/         # ↳ netplan configuration files
 │   │   │   └── README.md
-│   │   └── turtlebot3/           # ↳ TurtleBot3 관련 스크립트
+│   │   └── turtlebot3/           # ↳ TurtleBot3 scripts
 │   │       ├── bringup-turtlebot-discovery.sh
 │   │       ├── README.md
 │   │       └── CONFIGURATION.md
-│   └── run_exporter.sh          # ↳ 실행 래퍼: ENV 주입 + ROS setup + exporter 호출
-└── README.md                     # ↳ (현재) 사용자 가이드
+│   └── run_exporter.sh          # ↳ Wrapper: sets ENV, sources ROS setup, runs the exporter
+└── README.md                     # ↳ This guide
 ```
 
-## 🛠️2. 환경 설정 및 버전
+## 🛠️ 2. Environment and Versions <a id="environment-and-versions"></a>
 
 
-| 항목                  | 버전 / 세부 정보                             |
+| Item                  | Version / Details                           |
 | --------------------- | ------------------------------------------- |
 | **ROS 2**             | ros2-jazzy                                  |
-| **Operating System**  | Ubuntu 24.04.2 LTS                           |
-| **Kernel**            | Linux 6.8.0-1028-raspi                    |
+| **Operating System**  | Ubuntu 24.04.2 LTS                          |
+| **Kernel**            | Linux 6.8.0-1028-raspi                      |
 | **Architecture**      | arm64                                       |
 | **k3s**               | v1.32.5+k3s1                                |
 | **Container Runtime** | containerd://2.0.5-k3s1.32                  |
 
 
-| 경로                                 | 유형       | 핵심 기능                                                                                                  |
-| ---------------------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
-| **src/exporter.py**                | Python 3 | `/battery_state`·`/amcl_pose` 구독 → 5 초마다 metric-collector 발행  (큐: `turtlebot.telemetry`)|
-| **scripts/run\_exporter.sh**       | Bash     | metric-collector·Robot 식별 ENV를 설정하고 `python3 ../src/exporter.py` 실행                          |
-| **scripts/etri-setup/k3s/**        | Shell    | K3s 클러스터 설정, 시간 동기화, Docker 이미지 관리 스크립트                                          |
-| **scripts/etri-setup/network/**    | Shell    | 네트워크 외부망 차단 및 복구 스크립트                                                                  |
-| **scripts/etri-setup/turtlebot3/** | Shell    | TurtleBot3 bringup 및 Discovery Server 설정 스크립트                                                 |
-| **README.md**                      | Markdown | 프로젝트 전체 가이드 및 스크립트 사용법    
+| Path                               | Type     | Main function                                                                                            |
+| ---------------------------------- | -------- | -------------------------------------------------------------------------------------------------------- |
+| **src/exporter.py**                | Python 3 | Subscribes to `/battery_state` and `/amcl_pose`, publishes to metric-collector every 5 s (queue: `turtlebot.telemetry`) |
+| **scripts/run\_exporter.sh**       | Bash     | Sets the metric-collector and robot ID environment variables and runs `python3 ../src/exporter.py`       |
+| **scripts/etri-setup/k3s/**        | Shell    | K3s cluster setup, time synchronization and Docker image management                                     |
+| **scripts/etri-setup/network/**    | Shell    | Blocking and restoring external network access                                                          |
+| **scripts/etri-setup/turtlebot3/** | Shell    | TurtleBot3 bringup and Discovery Server setup                                                            |
+| **README.md**                      | Markdown | Overall guide and script usage                                                                           |
 
-## 3. 프로세스 역할
-- 📡 **run_exporter**: 터틀봇의 배터리 상태와 위치 정보를 실시간으로 수집해 Metric-Collector에 전송하는 익스포터 프로세스
+## 3. Process Role <a id="process-role"></a>
+- 📡 **run_exporter**: an exporter process that collects the TurtleBot battery state, position, motion, obstacle distance and device resources in real time and sends them to the Metric-Collector
+
+<img src="docs/images/exporter-flow.svg" alt="Exporter data flow: ROS 2 topics and device resources go to ExporterNode, which publishes telemetry to the metric-collector queue every 5 seconds" width="900"/>
 
 ```
-ROS 2 토픽 (/battery_state & /amcl_pose)
-        │ (QoS 설정 BEST_EFFORT / RELIABLE)
+ROS 2 topics (/battery_state, /odom, /imu, /scan: BEST_EFFORT · /amcl_pose: RELIABLE)
+        │
         ▼
             ExporterNode (rclpy)
-                ├ battery_callback       ——  전압·퍼센트 실시간 저장
-                ├ pose_callback         ——  X·Y 좌표 저장
-                └ publish_telemetry()   ——  5 초마다 metric-collector 발행
+                ├ battery_callback       ——  stores voltage and percentage
+                ├ pose_callback         ——  stores X and Y coordinates
+                ├ odom / imu callbacks  ——  store linear/angular velocity and acceleration
+                ├ scan_callback         ——  stores the latest LiDAR scan (minimum and front distance)
+                └ publish_telemetry()   ——  adds CPU · memory · disk · GPU/NPU info, publishes every 5 s
         ▼
-metric-collector Queue  ── "turtlebot.telemetry" (durable)
+metric-collector queue  ── "turtlebot.telemetry" (durable)
 ```
 
-- 메시지 예시(JSON)\*
+- Example message (JSON, `compute` shortened)
 
 ```jsonc
 {
-  "ts": 1719123456789012345,  // epoch‑ns
+  "ts": 1719123456789012345,  // epoch-ns
   "bot": "tb3-alpha",
   "type": "telemetry",
-  "battery": { "percentage": 0.83, "voltage": 11.8, "wh": 16.583 },
-  "pose":    { "x": 4.16,      "y": -1.92 }
+  "battery": { "percentage": 0.83, "voltage": 11.8, "wh": 16.58 },
+  "pose":    { "x": 4.16, "y": -1.92 },
+  "motion":  { "linear_velocity": 0.12, "angular_velocity": 0.05, "acceleration_x": 0.03 },
+  "env":     { "obstacle_min": 0.42, "obstacle_front": 1.37 },
+  "compute": {
+    "cpu":    { "cores": 4, "architecture": "aarch64", "usage_percent": 23.5 },
+    "memory": { "usage_percent": 41.2 },
+    "disk":   { "type": "SD/eMMC", "usage_percent": 37.8 },
+    "gpu":    { "available": false },
+    "npu":    { "available": false }
+  }
 }
 ```
 
 ---
-## 4. 프로세스 설치 <a id="프로세스-설치"></a>
+## 4. Installation <a id="installation"></a>
 
-### 의존성 설치 <a id="의존성-설치"></a>
+### Install Dependencies <a id="install-dependencies"></a>
 
 ```bash
-git clone https://github.com/sungmin306/SDI-Turtlebot-Setting.git
-cd SDI-Turtlebot-Setting/KETI_TURTLEBOT
-sudo apt install -y python3-pika  # 터틀봇 메트릭 데이터 관련 의존성 라이브러리 설치
+git clone https://github.com/open-SDI/SDR_DEVICE.git
+cd SDR_DEVICE
+sudo apt install -y python3-pika  # library for the TurtleBot metric data
 ```
 
-### 초기 환경 세팅 <a id="초기-환경-세팅"></a>
+### Initial Configuration <a id="initial-configuration"></a>
 
 ```bash
-vi scripts/run_exporter.sh  # 주석 처리된 부분을 본인 환경에 맞게 수정(주석 설명 참고)
+vi scripts/run_exporter.sh  # edit the commented settings for your environment (see the comments)
 ```
 
 
 ---
-## 5. 프로세스 실행 <a id="프로세스-실행"></a>
+## 5. Running the Process <a id="running-the-process"></a>
 
-### 데이터 추출 전 준비 <a id="데이터-추출-전-준비"></a>
+### Before Collecting Data <a id="before-collecting-data"></a>
 
-⚠️ **TurtleBot3에서 2D Pose Estimate를 설정해야 `/tf`·`/amcl_pose` 등 위치 관련 ROS 토픽을 정상 수신할 수 있다.**
+⚠️ **Set a 2D Pose Estimate on the TurtleBot3 first. Position topics such as `/tf` and `/amcl_pose` are published only after that.**
 <img src="https://github.com/user-attachments/assets/2c3cbdc2-4001-448c-bcc9-4ebeb48377a6" width="600" height="376"/>
 
 
 
 
-> 위와 같이 RViz에서 Initial Pose 할당 후 SLAM 맵을 완성하면 `/amcl_pose` 토픽에 좌표가 들어오기 시작한다.
+> After setting the initial pose in RViz as above and completing the SLAM map, coordinates start to arrive on the `/amcl_pose` topic.
 
-결과 예시:
+Example result:
 
 <img src="https://github.com/user-attachments/assets/d4d36a0c-2e0a-4367-afcc-348d2e74a3f3" width="600" height="376"/>
 
 ---
-### 6. 배터리·위치 정보 추출 <a id="배터리위치-정보-추출"></a>
+### Collecting Battery and Pose Data <a id="collecting-battery-and-pose-data"></a>
 
 ```bash
-# 1) 터틀봇 bringup(터틀봇에서 실행)
+# 1) TurtleBot bringup (run on the TurtleBot)
 ros2 launch turtlebot3_bringup robot.launch.py
 
-# 2) SLAM 맵 획득(터틀봇-Remote-PC에서 실행)
-ros2 launch turtlebot3_cartographer cartographer.launch.py  # 공식 가이드 참고
+# 2) Build the SLAM map (run on the TurtleBot remote PC)
+ros2 launch turtlebot3_cartographer cartographer.launch.py  # see the official guide
 
-# 3) Navigation 활성화(터틀봇-Remote-PC 에서 실행)
-ros2 launch turtlebot3_navigation2 navigation2.launch.py   # 공식 가이드 참고
+# 3) Start navigation (run on the TurtleBot remote PC)
+ros2 launch turtlebot3_navigation2 navigation2.launch.py   # see the official guide
 
-# 4) 데이터 수집 프로세스 실행(터틀봇에서 실행)
-./scripts/run_exporter.sh # SDI-스케줄러 사용시 꼭 필요합니다.
+# 4) Start the data collection process (run on the TurtleBot)
+./scripts/run_exporter.sh # required when using the SDI scheduler
 ```
 
-실행 결과
+Result
 
 ![Image](https://github.com/user-attachments/assets/a9cebf17-2d5f-4f56-a9f9-5f15f6ef1c07)
 
-> **중요** SLAM 단계에서 생성한 맵(.pgm & .yaml)을 저장한 뒤 Navigation을 실행해야 위치 토픽이 정상적으로 게시된다.
+> **Important**: save the map (.pgm and .yaml) created in the SLAM step before starting navigation. Otherwise the position topics are not published correctly.
 
 ---
-## 7. 스크립트 사용 가이드 <a id="스크립트-사용-가이드"></a>
+## 6. Script Guide <a id="script-guide"></a>
 
-### 7.1 K3s 설정 스크립트
+### 6.1 K3s Setup Scripts
 
-K3s 클러스터 설정 및 관리를 위한 스크립트들이 `scripts/etri-setup/k3s/` 디렉토리에 있습니다.
+Scripts for setting up and managing the K3s cluster are in `scripts/etri-setup/k3s/`.
 
-**주요 스크립트:**
-- `01.sync-time-from-server.sh`: 서버 시간 동기화
-- `02.k3s-auto-join.sh`: K3s 클러스터 자동 조인
-- `03.load-docker-images.sh`: Docker 이미지 로드
-- `save-docker-images.sh`: Docker 이미지 저장
-- `remove-k3s.sh`: K3s 제거
+**Main scripts:**
+- `01.sync-time-from-server.sh`: synchronize time from the server
+- `02.k3s-auto-join.sh`: join the K3s cluster automatically
+- `03.load-docker-images.sh`: load Docker images
+- `save-docker-images.sh`: save Docker images
+- `remove-k3s.sh`: remove K3s
 
-자세한 사용법은 `scripts/etri-setup/k3s/README.md` 및 `scripts/etri-setup/k3s/CONFIGURATION.md`를 참고하세요.
+See `scripts/etri-setup/k3s/README.md` and `scripts/etri-setup/k3s/CONFIGURATION.md` for details.
 
-### 7.2 네트워크 설정 스크립트
+### 6.2 Network Scripts
 
-네트워크 외부망 차단 및 복구를 위한 스크립트들이 `scripts/etri-setup/network/` 디렉토리에 있습니다.
+Scripts for blocking and restoring external network access are in `scripts/etri-setup/network/`.
 
-**주요 스크립트:**
-- `01.block_network_option.sh`: 외부 네트워크 차단
-- `04.restore_network_option.sh`: 네트워크 복구
+**Main scripts:**
+- `01.block_network_option.sh`: block the external network
+- `04.restore_network_option.sh`: restore the network
 
-자세한 사용법은 `scripts/etri-setup/network/README.md`를 참고하세요.
+See `scripts/etri-setup/network/README.md` for details.
 
-### 7.3 TurtleBot3 스크립트
+### 6.3 TurtleBot3 Scripts
 
-TurtleBot3 관련 스크립트들이 `scripts/etri-setup/turtlebot3/` 디렉토리에 있습니다.
+TurtleBot3 scripts are in `scripts/etri-setup/turtlebot3/`.
 
-**주요 스크립트:**
-- `bringup-turtlebot-discovery.sh`: Discovery Server를 사용한 TurtleBot3 bringup
+**Main scripts:**
+- `bringup-turtlebot-discovery.sh`: TurtleBot3 bringup using a Discovery Server
 
-자세한 사용법은 `scripts/etri-setup/turtlebot3/README.md` 및 `scripts/etri-setup/turtlebot3/CONFIGURATION.md`를 참고하세요.
+See `scripts/etri-setup/turtlebot3/README.md` and `scripts/etri-setup/turtlebot3/CONFIGURATION.md` for details.
 
-**⚠️ IP 주소 설정 주의사항:**
-- 각 스크립트 디렉토리의 `CONFIGURATION.md` 파일에서 IP 주소 설정 방법을 확인하세요.
-- 하드코딩된 IP 주소가 있는 경우 환경에 맞게 수정해야 합니다.
+**⚠️ IP address settings:**
+- Check how to set IP addresses in the `CONFIGURATION.md` file of each script directory.
+- If a script has a hard-coded IP address, change it for your environment.
 
-### 7.4 필요한 바이너리 파일 설치
+### 6.4 Required Binary Files
 
-다음 파일들은 `.gitignore`로 인해 저장소에 포함되지 않습니다. K3s 스크립트를 사용하려면 `scripts/etri-setup/k3s/` 디렉토리에 직접 설치해야 합니다.
+The following files are excluded by `.gitignore` and are not in the repository. Install them in `scripts/etri-setup/k3s/` before using the K3s scripts.
 
-| 경로 | 설명 | 설치 방법 |
-|------|------|----------|
-| `scripts/etri-setup/k3s/k3s` | K3s 바이너리 파일 | [K3s 공식 릴리스](https://github.com/k3s-io/k3s/releases)에서 arm64 버전 다운로드 |
-| `scripts/etri-setup/k3s/k3s-airgap-assets-v1.33.4+k3s1-arm64/` | Air-gap 설치 패키지 | 동일 릴리스 페이지의 airgap assets 다운로드 또는 내부 배포 서버에서 복사 |
+| Path | Description | How to install |
+|------|-------------|----------------|
+| `scripts/etri-setup/k3s/k3s` | K3s binary | Download the arm64 build from the [K3s releases](https://github.com/k3s-io/k3s/releases) |
+| `scripts/etri-setup/k3s/k3s-airgap-assets-v1.33.4+k3s1-arm64/` | Air-gap installation package | Download the airgap assets from the same release page, or copy them from your internal distribution server |
 
-> **주의**: 위 파일들이 없으면 `02.k3s-auto-join.sh`, `03.load-docker-images.sh` 등 K3s 관련 스크립트가 정상 동작하지 않습니다.
-
----
-
-## 참고 문서 <a id="참고-문서"></a>
-
-| 주제 | 링크 |
-|------|------|
-| SLAM 설정 | <https://emanual.robotis.com/docs/en/platform/turtlebot3/slam/#run-slam-node> |
-| Navigation 설정 | <https://emanual.robotis.com/docs/en/platform/turtlebot3/navigation/#run-navigation-nodes> |
-| SDI-Orchestration | <https://github.com/KopenSDI/SDI-Orchestration> |
+> **Note**: without these files, the K3s scripts such as `02.k3s-auto-join.sh` and `03.load-docker-images.sh` do not work.
 
 ---
 
+## 7. References <a id="references"></a>
 
+| Topic | Link |
+|-------|------|
+| SLAM setup | <https://emanual.robotis.com/docs/en/platform/turtlebot3/slam/#run-slam-node> |
+| Navigation setup | <https://emanual.robotis.com/docs/en/platform/turtlebot3/navigation/#run-navigation-nodes> |
+| SDI-Orchestration | <https://github.com/open-SDI/SDI-Orchestration> |
