@@ -2,7 +2,7 @@
 
 > 오케스트레이션 구성을 안하셨으면 오케스트레이션 구성부터 해주시길 바랍니다!
 
-[오케스크레이션 구성] => https://github.com/KopenSDI/SDI-Orchestration
+[오케스트레이션 구성] => https://github.com/open-SDI/SDI-Orchestration
 
 ## 📚 목차
 1. [리포지터리 구조](#리포지터리-구조)
@@ -100,8 +100,8 @@ metric-collector Queue  ── "turtlebot.telemetry" (durable)
 ### 의존성 설치 <a id="의존성-설치"></a>
 
 ```bash
-git clone https://github.com/sungmin306/SDI-Turtlebot-Setting.git
-cd SDI-Turtlebot-Setting/KETI_TURTLEBOT
+git clone https://github.com/open-SDI/SDR_DEVICE.git
+cd SDR_DEVICE
 sudo apt install -y python3-pika  # 터틀봇 메트릭 데이터 관련 의존성 라이브러리 설치
 ```
 
@@ -210,7 +210,7 @@ TurtleBot3 관련 스크립트들이 `scripts/etri-setup/turtlebot3/` 디렉토�
 |------|------|
 | SLAM 설정 | <https://emanual.robotis.com/docs/en/platform/turtlebot3/slam/#run-slam-node> |
 | Navigation 설정 | <https://emanual.robotis.com/docs/en/platform/turtlebot3/navigation/#run-navigation-nodes> |
-| SDI-Orchestration | <https://github.com/KopenSDI/SDI-Orchestration> |
+| SDI-Orchestration | <https://github.com/open-SDI/SDI-Orchestration> |
 
 ---
 
